@@ -1,6 +1,6 @@
 # 墨页 · MD Reader
 
-Windows 本地 Markdown 阅读器，主要用于查看中文技术文档、Mermaid 时序图和流程图。只读，不改原文。可运行文件为 `build\bin\MoYe.exe`，需要 WebView2。直接启动会显示[自带示例](frontend/src/订单支付流程.md)，也可以把 Markdown 文件拖到程序图标或窗口中。没有自动修改 Windows 默认打开方式。
+Windows 本地 Markdown 阅读器，主要用于查看中文技术文档、Mermaid 时序图和流程图。只读，不改原文。可运行文件为 `build\bin\MoYe.exe`，需要 WebView2。直接启动或关闭最后一个标签后，阅读区不显示文档。按 `Ctrl + O` 打开文件，也可以把 Markdown 文件拖到程序图标或窗口中。没有自动修改 Windows 默认打开方式。
 
 ![带时序图的文档](docs/preview.png)
 

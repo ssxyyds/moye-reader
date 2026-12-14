@@ -246,13 +246,6 @@ nav .selected {
   font-weight: 600;
   color: var(--fg);
 }
-.sample {
-  justify-content: flex-start;
-  gap: 10px;
-  padding-left: 9px;
-  margin: 12px 14px;
-  font-size: 13px;
-}
 main {
   position: relative;
   display: flex;
@@ -400,6 +393,21 @@ footer,
 }
 .scroll:focus-visible {
   outline: none;
+}
+.empty {
+  height: 100%;
+  display: grid;
+  place-content: center;
+  justify-items: center;
+  gap: 8px;
+  color: var(--dim);
+  font-size: 13px;
+}
+.empty button {
+  color: var(--accent-text);
+  font-size: 16px;
+  height: 38px;
+  padding: 0 12px;
 }
 article {
   width: min(calc(100% - 88px), var(--measure));

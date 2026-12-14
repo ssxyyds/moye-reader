@@ -22,21 +22,18 @@ import {
   Minus,
   Clock3,
   ListTree,
-  BookMarked,
   RotateCw,
   Check,
 } from '@lucide/vue'
 import * as host from '../wailsjs/go/main/Reader'
 import { OnFileDrop, WindowSetTitle, BrowserOpenURL } from '../wailsjs/runtime/runtime'
-import example from './订单支付流程.md?raw'
 import { desktop, renderPage, type Graph } from './markdown'
 import { useSearch } from './search'
 import Diagram from './Diagram.vue'
 
 type Doc = { path: string; text: string; version: string }
 type Point = { index: number; offset: number; top: number }
-const sample: Doc = { path: '', text: example, version: '' }
-const nameOf = (p: string) => (p ? p.split(/[\\/]/).pop() || p : '订单支付流程.md')
+const nameOf = (p: string) => p.split(/[\\/]/).pop() || p
 const directory = (p: string) => p.slice(0, Math.max(3, p.lastIndexOf('\\')))
 function load<T>(key: string, initial: T): T {
   try {
@@ -69,10 +66,10 @@ const { query, searchOpen, input, current, count, go, scan, search } = useSearch
   () => page.value!,
   () => area.value!
 )
-const tabs = ref<Doc[]>([sample]),
+const tabs = ref<Doc[]>([]),
   active = ref(''),
-  doc = computed(() => tabs.value.find((t) => t.path === active.value) ?? sample)
-const size = computed(() => doc.value.text.replace(/\s/g, '').length.toLocaleString())
+  doc = computed(() => tabs.value.find((t) => t.path === active.value))
+const size = computed(() => (doc.value?.text ?? '').replace(/\s/g, '').length.toLocaleString())
 const headings = shallowRef<ReturnType<typeof renderPage>['headings']>([]),
   graphs = shallowRef<Graph[]>([])
 const selected = ref(0),
@@ -101,12 +98,11 @@ function notify(msg: unknown) {
   timer = window.setTimeout(() => (message.value = ''), 3600)
 }
 function remember() {
-  if (!renderID || !area.value || restoring) return
+  if (!active.value || !area.value || restoring) return
   const y = area.value.scrollTop,
     heading = headings.value[selected.value]?.el
   positions[active.value] = { index: selected.value, offset: y - (heading?.offsetTop ?? 0), top: y }
-  if (active.value)
-    save('positions', Object.fromEntries(Object.entries(positions).filter(([key]) => key)))
+  save('positions', positions)
 }
 function onScroll() {
   const el = area.value!
@@ -128,13 +124,14 @@ function jump(i: number) {
   }
 }
 async function paint(anchor = '', reuseDiagrams = false) {
+  const target = doc.value
+  if (!target) return
   const id = ++renderID
   restoring = true
   // On external saves, Vue moves unchanged diagram instances into the new article.
   if (!reuseDiagrams) graphs.value = []
   await nextTick()
   if (id !== renderID) return
-  const target = doc.value
   const data = renderPage(page.value!, target.text, target.path)
   headings.value = data.headings
   graphs.value = data.graphs
@@ -185,7 +182,7 @@ async function activate(item: Doc, anchor = '', record = true) {
   remember()
   warning.value = ''
   updated.value = false
-  if (record && active.value !== item.path) {
+  if (record && active.value && active.value !== item.path) {
     back.push(active.value)
     forward.length = 0
   }
@@ -195,7 +192,7 @@ async function activate(item: Doc, anchor = '', record = true) {
   active.value = item.path
   canBack.value = !!back.length
   canForward.value = !!forward.length
-  if (desktop && item.path) {
+  if (desktop) {
     recent.value = [item.path, ...recent.value.filter((p) => p !== item.path)].slice(0, 18)
     save('recent', recent.value)
     if (!folder.value || side.value === '文件') void showFolder(directory(item.path), false)
@@ -204,9 +201,9 @@ async function activate(item: Doc, anchor = '', record = true) {
   document.querySelector('.tab.active')?.scrollIntoView({ block: 'nearest', inline: 'nearest' })
 }
 async function open(path: string, anchor = '', record = true) {
-  if (path === active.value && !anchor && renderID) return
+  if (!path || (path === active.value && !anchor)) return
   try {
-    const item = tabs.value.find((t) => t.path === path) ?? (path ? await host.Read(path) : sample)
+    const item = tabs.value.find((t) => t.path === path) ?? (await host.Read(path))
     await activate(item, anchor, record)
   } catch (e) {
     notify(e)
@@ -262,11 +259,21 @@ async function chooseFolder() {
 }
 function close(path: string) {
   const i = tabs.value.findIndex((t) => t.path === path)
+  if (i < 0) return
   if (path === active.value) {
-    remember()
-    const next = tabs.value[i + 1] ?? tabs.value[i - 1] ?? sample
-    if (next.path === path) return
-    void activate(next, '', false)
+    const next = tabs.value[i + 1] ?? tabs.value[i - 1]
+    if (next) void activate(next, '', false)
+    else {
+      remember()
+      ++renderID
+      restoring = false
+      active.value = ''
+      headings.value = []
+      graphs.value = []
+      searchOpen.value = false
+      query.value = ''
+      if (desktop) WindowSetTitle('墨页 · Markdown 阅读器')
+    }
   }
   tabs.value.splice(i, 1)
   for (const stack of [back, forward])
@@ -275,8 +282,8 @@ function close(path: string) {
   canForward.value = !!forward.length
 }
 async function refresh(force = false) {
-  if (!desktop || !active.value || refreshing || document.querySelector('dialog:modal')) return
   const before = doc.value
+  if (!desktop || !before || refreshing || document.querySelector('dialog:modal')) return
   refreshing = true
   try {
     const v = await host.Version(before.path)
@@ -357,7 +364,7 @@ function keys(e: KeyboardEvent) {
       e.shiftKey ? chooseFolder() : choose()
       break
     case 'f':
-      search()
+      if (active.value) search()
       break
     case 'w':
       close(active.value)
@@ -397,18 +404,8 @@ onMounted(async () => {
     OnFileDrop((_x, _y, paths) => openMany(paths), false)
     setInterval(() => refresh(), 1300)
     const path = await host.Initial()
-    if (path) {
-      try {
-        tabs.value = []
-        await activate(await host.Read(path), '', false)
-        return
-      } catch (e) {
-        tabs.value = [sample]
-        notify(e)
-      }
-    }
+    if (path) await open(path, '', false)
   }
-  await paint()
 })
 </script>
 <template>
@@ -460,7 +457,7 @@ onMounted(async () => {
         >
           <span>{{ h.label }}</span>
         </button>
-        <p v-if="!headings.length">本文没有章节标题</p>
+        <p v-if="active && !headings.length">本文没有章节标题</p>
       </div>
       <div v-else-if="side === '文件'" class="list">
         <button v-if="folder" class="lead" :title="folder" @click="showFolder(directory(folder))">
@@ -490,7 +487,6 @@ onMounted(async () => {
         </button>
         <p v-if="!recent.length">打开过的本地文档会显示在这里。</p>
       </div>
-      <button class="sample" @click="open('')"><BookMarked />示例文档</button>
     </aside>
     <main>
       <div class="top">
@@ -504,17 +500,13 @@ onMounted(async () => {
             v-for="d in tabs"
             :key="d.path"
             :class="{ tab: true, active: d.path === active }"
-            :title="d.path || '示例文档'"
+            :title="d.path"
             @click="open(d.path)"
             @auxclick.middle="close(d.path)"
           >
             <button>
               <FileText /><span>{{ nameOf(d.path) }}</span></button
-            ><button
-              v-if="d.path || tabs.length > 1"
-              title="关闭标签 (Ctrl+W)"
-              @click.stop="close(d.path)"
-            >
+            ><button title="关闭标签 (Ctrl+W)" @click.stop="close(d.path)">
               <X />
             </button>
           </div>
@@ -523,6 +515,7 @@ onMounted(async () => {
         <div class="spacer"></div>
         <button
           title="查找 (Ctrl+F)"
+          :disabled="!active"
           :class="{ on: searchOpen }"
           @click="searchOpen ? (searchOpen = false) : search()"
         >
@@ -571,15 +564,19 @@ onMounted(async () => {
         ><button title="关闭查找" @click="searchOpen = false"><X /></button>
       </div>
       <div class="scroll" ref="area" tabindex="0">
-        <article ref="page" @click="articleClick"></article>
+        <article v-if="active" ref="page" @click="articleClick"></article>
+        <div v-else class="empty">
+          <button @click="choose"><FolderOpen />打开 Markdown 文件</button>
+          <span>拖入文件，或按 Ctrl + O 打开</span>
+        </div>
       </div>
       <Teleport v-for="g in graphs" :key="g.target.dataset.index + ':' + g.code" :to="g.target"
         ><Diagram :code="g.code" :dark="settings.theme === 'dark'"
       /></Teleport>
-      <footer>
+      <footer v-if="active">
         <span>{{ size }} 字符</span><span>{{ headings.length }} 个标题</span
         ><span>{{ graphs.length }} 张图表</span>
-        <button v-if="desktop && active" @click="refresh(true)" class="sync" title="重新读取 (Ctrl+R)">
+        <button v-if="desktop" @click="refresh(true)" class="sync" title="重新读取 (Ctrl+R)">
           <Check v-if="updated" /><RotateCw v-else />{{ warning || (updated ? '已刷新' : '自动刷新') }}
         </button>
         <div class="spacer"></div>

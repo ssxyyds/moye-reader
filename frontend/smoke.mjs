@@ -18,13 +18,74 @@ const snap = async (name) => {
 }
 try {
   await page.goto(server.resolvedUrls.local[0])
-  await page.waitForTimeout(1050)
+  const checkEmpty = async () => {
+    await page.locator('.empty').waitFor()
+    assert.equal(await page.locator('.tab, article, footer, .find, .outline button').count(), 0)
+    assert.equal(await page.getByTitle('后退 (Alt+←)').isDisabled(), true)
+    assert.equal(await page.getByTitle('查找 (Ctrl+F)').isDisabled(), true)
+  }
+  await checkEmpty()
+  await page.keyboard.press('Control+w')
+  await page.keyboard.press('Control+f')
+  await checkEmpty()
+  const picker = page.waitForEvent('filechooser')
+  await page.locator('.empty button').click()
+  await (
+    await picker
+  ).setFiles({
+    name: '文档同步.md',
+    mimeType: 'text/markdown',
+    buffer: Buffer.from(
+      [
+        '# 文档同步',
+        '编辑器保存文档后，阅读器检查文件版本。**只有文件发生变化时**，阅读器才重新加载正文并恢复阅读位置。',
+        '## 同步时序',
+        '```mermaid',
+        'sequenceDiagram',
+        'participant E as 编辑器',
+        'participant F as 文件系统',
+        'participant R as 阅读器',
+        'participant V as 阅读窗口',
+        'E->>F: 保存文档',
+        'F-->>E: 写入完成',
+        'R->>F: 检查文档版本',
+        'F-->>R: 返回修改时间与大小',
+        'R->>F: 读取最新内容',
+        'F-->>R: 返回正文',
+        'R->>V: 更新章节与图表',
+        'V-->>R: 完成渲染',
+        'R->>V: 恢复阅读位置',
+        '```',
+        '按 `Ctrl + R` 可立即重新读取文档。',
+        '## 同步流程',
+        '```mermaid',
+        'flowchart LR',
+        'A[检查版本] -->|有修改| B[读取文件] --> C[更新正文] --> D[恢复位置]',
+        'A -->|无变化| E[保持原文]',
+        '```',
+        '## 同步状态',
+        '| 状态 | 显示内容 |',
+        '| --- | --- |',
+        '| 已保存 | 更新后的正文 |',
+        '| 无法读取 | 上一次读取的正文 |',
+        '| 大图模式 | 退出后再刷新 |',
+        '## 阅读位置',
+        '优先按章节位置恢复，找不到对应标题时使用原来的滚动位置。',
+      ].join('\n')
+    ),
+  })
+  await page.locator('article').waitFor()
+  assert.equal(await page.getByTitle('后退 (Alt+←)').isDisabled(), true)
   const graph = page.locator('.graph').first(),
     view = graph.locator('.viewport'),
     paper = graph.locator('.paper')
   await paper.locator('svg').waitFor()
+  await page.waitForTimeout(200)
   const css = (selector, property) =>
-    page.locator(selector).first().evaluate((el, key) => getComputedStyle(el)[key], property)
+    page
+      .locator(selector)
+      .first()
+      .evaluate((el, key) => getComputedStyle(el)[key], property)
   const actor = '.paper rect.actor'
   const expectVue = async () => {
     assert.equal(await css('.reader', 'backgroundColor'), 'rgb(255, 255, 255)')
@@ -63,11 +124,11 @@ try {
   assert(Math.abs(back.x - moved.x) < 1 && Math.abs(back.y - moved.y) < 1)
   assert(Math.abs(back.width - moved.width) < 1)
   await page.keyboard.press('Control+f')
-  await page.locator('.find input').fill('支付')
+  await page.locator('.find input').fill('文档')
   await page.keyboard.press('Enter')
   assert.match(await page.locator('.find span').innerText(), /^2 \/ /)
   await page.keyboard.press('Escape')
-  await page.getByTitle('订单状态流转').click()
+  await page.getByTitle('同步流程').click()
   await page.locator('.graph').nth(1).locator('.paper svg').waitFor()
   await snap('flow')
   await page.getByTitle('阅读设置').click()
@@ -87,7 +148,7 @@ try {
   await expectVue()
   await page.getByTitle('阅读设置').click()
   await page.locator('input[type=file]').setInputFiles({
-    name: '示例.md',
+    name: '错误图表.md',
     mimeType: 'text/markdown',
     buffer: Buffer.from(
       '# 本地文件\n\n```mermaid\ninvalid\n```\n\n## 仍可阅读\n\n```mermaid\nsequenceDiagram\nA->>B: test\n```'
@@ -98,12 +159,27 @@ try {
   assert.equal(await page.locator('h2').innerText(), '仍可阅读')
   await page.getByTitle('关闭标签 (Ctrl+W)').first().click()
   assert.equal(await page.locator('.tab').count(), 1)
+  await page.keyboard.press('Control+f')
+  await page.locator('.find input').fill('本地')
   await page.keyboard.press('Control+w')
-  assert.equal(await page.locator('h1').innerText(), '订单支付流程')
+  await checkEmpty()
+  await page.locator('input[type=file]').setInputFiles({
+    name: '重开.md',
+    mimeType: 'text/markdown',
+    buffer: Buffer.from('# 重新打开'),
+  })
+  assert.equal(await page.locator('h1').innerText(), '重新打开')
+  await page.getByTitle('关闭标签 (Ctrl+W)').click()
+  await checkEmpty()
   // Exercise the desktop refresh path using an in-memory host with changing versions.
   await page.addInitScript(() => {
     window.version = 1
-    window.runtime = { OnFileDrop() {}, WindowSetTitle() {} }
+    window.runtime = {
+      OnFileDrop() {},
+      WindowSetTitle(title) {
+        document.title = title
+      },
+    }
     window.go = {
       main: {
         Reader: {
@@ -136,6 +212,12 @@ try {
   assert(Math.abs((await paper.boundingBox()).width - beforeRefresh.width) < 1)
   await page.evaluate(() => (window.version = 3))
   await paper.locator('svg', { hasText: 'end' }).waitFor()
+  await page.keyboard.press('Control+w')
+  await checkEmpty()
+  assert.equal(await page.title(), '墨页 · Markdown 阅读器')
+  await page.getByText('最近', { exact: true }).click()
+  await page.getByText('demo.md', { exact: true }).click()
+  await page.locator('h1', { hasText: '更新 3' }).waitFor()
   assert.deepEqual(errors, [])
   console.log('阅读交互测试通过')
 } finally {
