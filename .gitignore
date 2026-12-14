@@ -1,0 +1,11 @@
+/build/bin/
+/build/windows/*.ico
+*.syso
+/frontend/node_modules/
+/frontend/dist/*
+!/frontend/dist/.gitkeep
+/frontend/wailsjs/
+*.log
+.idea/
+.vscode/
+/frontend/package.json.md5

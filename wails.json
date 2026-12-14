@@ -1,0 +1,11 @@
+{
+  "$schema": "https://wails.io/schemas/config.v2.json",
+  "name": "MoYe",
+  "outputfilename": "MoYe",
+  "frontend:install": "npm ci --no-fund --no-audit",
+  "frontend:build": "npm run build",
+  "frontend:dev:watcher": "npm run dev",
+  "frontend:dev:serverUrl": "auto",
+  "author": {"name":"ssx", "email":"ssx@local"},
+  "info": {"productName":"墨页", "productVersion":"0.1.0", "copyright":"ssx", "comments":"本地 Markdown 阅读器"}
+}
