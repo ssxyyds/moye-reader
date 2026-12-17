@@ -63,7 +63,7 @@ try {
         'A[检查版本] -->|有修改| B[读取文件] --> C[更新正文] --> D[恢复位置]',
         'A -->|无变化| E[保持原文]',
         '```',
-        '## 同步状态',
+        '### 同步状态',
         '| 状态 | 显示内容 |',
         '| --- | --- |',
         '| 已保存 | 更新后的正文 |',
@@ -98,6 +98,18 @@ try {
   }
   await expectVue()
   await snap('preview')
+  const outline = page.locator('.outline')
+  const labels = () => outline.locator('.label').allTextContents()
+  const fold = (title) => outline.getByTitle(title, { exact: true }).click()
+  await fold('收起：同步流程')
+  assert.deepEqual(await labels(), ['文档同步', '同步时序', '同步流程', '阅读位置'])
+  await fold('收起：文档同步')
+  assert.deepEqual(await labels(), ['文档同步'])
+  await fold('展开：文档同步')
+  assert.equal(await outline.getByTitle('展开：同步流程').getAttribute('aria-expanded'), 'false')
+  await page.getByText('全部展开', { exact: true }).click()
+  assert.equal((await labels()).length, 5)
+  assert.equal(await page.locator('.scroll').evaluate((el) => el.scrollTop), 0)
   const init = await paper.boundingBox()
   await view.hover()
   await page.keyboard.down('Control')
@@ -128,9 +140,22 @@ try {
   await page.keyboard.press('Enter')
   assert.match(await page.locator('.find span').innerText(), /^2 \/ /)
   await page.keyboard.press('Escape')
-  await page.getByTitle('同步流程').click()
+  await outline.getByTitle('同步流程', { exact: true }).click()
   await page.locator('.graph').nth(1).locator('.paper svg').waitFor()
   await snap('flow')
+  const scrollY = () => page.locator('.scroll').evaluate((el) => el.scrollTop)
+  const position = await scrollY()
+  assert(position > 0)
+  await page.getByText('全部收起', { exact: true }).click()
+  assert.deepEqual(await labels(), ['文档同步'])
+  assert.equal(await outline.locator('.chosen .label').innerText(), '文档同步')
+  await page.keyboard.press('Control+b')
+  await page.keyboard.press('Control+b')
+  assert.deepEqual(await labels(), ['文档同步'])
+  await fold('展开：文档同步')
+  assert.equal(await outline.getByTitle('同步状态', { exact: true }).count(), 0)
+  assert.equal(await scrollY(), position)
+  await page.getByText('全部展开', { exact: true }).click()
   await page.getByTitle('阅读设置').click()
   await page.getByText('深色', { exact: true }).click()
   await page.locator('h2').first().click()
@@ -147,6 +172,7 @@ try {
   await page.getByText('Vue', { exact: true }).click()
   await expectVue()
   await page.getByTitle('阅读设置').click()
+  await fold('收起：文档同步')
   await page.locator('input[type=file]').setInputFiles({
     name: '错误图表.md',
     mimeType: 'text/markdown',
@@ -157,6 +183,10 @@ try {
   await page.locator('.issue').waitFor()
   await page.locator('.paper svg').waitFor()
   assert.equal(await page.locator('h2').innerText(), '仍可阅读')
+  assert.deepEqual(await labels(), ['本地文件', '仍可阅读'])
+  await page.locator('.tab').getByText('文档同步.md').click()
+  assert.deepEqual(await labels(), ['文档同步'])
+  await page.locator('.tab').getByText('错误图表.md').click()
   await page.getByTitle('关闭标签 (Ctrl+W)').first().click()
   assert.equal(await page.locator('.tab').count(), 1)
   await page.keyboard.press('Control+f')
@@ -166,9 +196,13 @@ try {
   await page.locator('input[type=file]').setInputFiles({
     name: '重开.md',
     mimeType: 'text/markdown',
-    buffer: Buffer.from('# 重新打开'),
+    buffer: Buffer.from('# 重新打开\n\n### 同名\n\n#### 甲\n\n### 同名\n\n##### 乙\n\n# 另一章'),
   })
-  assert.equal(await page.locator('h1').innerText(), '重新打开')
+  assert.equal(await page.locator('h1').first().innerText(), '重新打开')
+  await outline.getByTitle('收起：同名').last().click()
+  assert.deepEqual(await labels(), ['重新打开', '同名', '甲', '同名', '另一章'])
+  await page.getByText('全部收起', { exact: true }).click()
+  assert.deepEqual(await labels(), ['重新打开', '另一章'])
   await page.getByTitle('关闭标签 (Ctrl+W)').click()
   await checkEmpty()
   // Exercise the desktop refresh path using an in-memory host with changing versions.
@@ -183,19 +217,46 @@ try {
     window.go = {
       main: {
         Reader: {
-          Initial: async () => 'C:\\demo.md',
-          Entries: async () => [],
+          Initial: async () => 'C:\\repo\\sub\\demo.md',
+          Entries: async (dir) =>
+            dir === 'C:\\repo\\docs'
+              ? [{ path: 'C:\\repo\\docs\\guide.md', name: 'guide.md', dir: false }]
+              : [],
+          Resolve: async (_base, ref) => {
+            if (ref === '../parent.md') return 'C:\\repo\\parent.md'
+            if (ref === '../docs/') return 'C:\\repo\\docs'
+            if (ref === '../assets/pic.png') return 'C:\\repo\\assets\\pic.png'
+            return ref
+          },
+          Kind: async (path) => {
+            if (path === 'C:\\repo\\docs') return 'dir'
+            if (path.endsWith('.png')) return 'image'
+            return 'markdown'
+          },
+          Image: async () =>
+            'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==',
+          OpenLocal: async () => 'opened',
+          Reveal: async () => {},
           Version: async () => String(window.version),
-          Read: async (path) => ({
-            path,
-            version: String(window.version),
-            text:
-              '# 更新 ' +
-              window.version +
-              '\n\n```mermaid\nsequenceDiagram\nA->>B: ' +
-              (window.version < 3 ? 'start' : 'end') +
-              '\n```',
-          }),
+          Read: async (path) => {
+            if (path === 'C:\\repo\\parent.md') {
+              return {
+                path,
+                version: '1',
+                text: '# 上级文档\n\n- [x] 已完成任务\n- [ ] 待办任务\n\n查看[文档目录](../docs/)或[架构图](../assets/pic.png)。',
+              }
+            }
+            return {
+              path,
+              version: String(window.version),
+              text:
+                '# 文档版本\n\n前往[上级文档](../parent.md)\n\n## 更新 ' +
+                window.version +
+                '\n\n```mermaid\nsequenceDiagram\nA->>B: ' +
+                (window.version < 3 ? 'start' : 'end') +
+                '\n```\n\n## 附录\n\n### 详情',
+            }
+          },
         },
       },
     }
@@ -205,11 +266,13 @@ try {
   await page.waitForTimeout(200)
   await graph.getByTitle('放大', { exact: true }).click()
   await page.waitForTimeout(100)
+  await fold('收起：附录')
   const beforeRefresh = await paper.boundingBox()
   await page.evaluate(() => (window.version = 2))
-  await page.locator('h1', { hasText: '更新 2' }).waitFor()
+  await page.locator('h2', { hasText: '更新 2' }).waitFor()
   await page.waitForTimeout(160)
   assert(Math.abs((await paper.boundingBox()).width - beforeRefresh.width) < 1)
+  assert.deepEqual(await labels(), ['文档版本', '更新 2', '附录'])
   await page.evaluate(() => (window.version = 3))
   await paper.locator('svg', { hasText: 'end' }).waitFor()
   await page.keyboard.press('Control+w')
@@ -217,7 +280,18 @@ try {
   assert.equal(await page.title(), '墨页 · Markdown 阅读器')
   await page.getByText('最近', { exact: true }).click()
   await page.getByText('demo.md', { exact: true }).click()
-  await page.locator('h1', { hasText: '更新 3' }).waitFor()
+  await page.locator('h2', { hasText: '更新 3' }).waitFor()
+  // Cross-directory parent link (../parent.md), task list, image preview, and folder link
+  await page.locator('article a', { hasText: '上级文档' }).click()
+  await page.locator('h1', { hasText: '上级文档' }).waitFor()
+  assert.equal(await page.locator('article input.task-box').count(), 2)
+  assert.equal(await page.locator('article input.task-box:checked').count(), 1)
+  await page.locator('article a', { hasText: '架构图' }).click()
+  await page.locator('dialog.image-viewer[open]').waitFor()
+  await page.keyboard.press('Escape')
+  assert.equal(await page.locator('dialog.image-viewer[open]').count(), 0)
+  await page.locator('article a', { hasText: '文档目录' }).click()
+  await page.locator('.list button', { hasText: 'guide.md' }).waitFor()
   assert.deepEqual(errors, [])
   console.log('阅读交互测试通过')
 } finally {

@@ -11,6 +11,37 @@ const md = new MarkdownIt({
     return language && hljs.getLanguage(language) ? hljs.highlight(code, { language }).value : ''
   },
 })
+
+// Support GFM task list items (- [ ] / - [x]) without enabling raw HTML.
+md.core.ruler.after('inline', 'task-lists', (state) => {
+  const tokens = state.tokens
+  for (let i = 2; i < tokens.length; i++) {
+    if (
+      tokens[i].type === 'inline' &&
+      tokens[i - 1].type === 'paragraph_open' &&
+      tokens[i - 2].type === 'list_item_open' &&
+      tokens[i].children?.length
+    ) {
+      const first = tokens[i].children![0]
+      if (first.type !== 'text') continue
+      const m = first.content.match(/^\[([ xX])\]\s+/)
+      if (!m) continue
+      first.content = first.content.slice(m[0].length)
+      tokens[i - 2].attrJoin('class', 'task-item')
+      const box = new state.Token('task_checkbox', 'input', 0)
+      box.attrSet('type', 'checkbox')
+      box.attrSet('class', 'task-box')
+      box.attrSet('disabled', '')
+      if (m[1].toLowerCase() === 'x') box.attrSet('checked', '')
+      tokens[i].children!.unshift(box)
+    }
+  }
+})
+md.renderer.rules.task_checkbox = (tokens, idx) => {
+  const checked = tokens[idx].attrGet('checked') !== null ? ' checked' : ''
+  return `<input type="checkbox" class="task-box" disabled${checked}>`
+}
+
 const fence = md.renderer.rules.fence!
 md.renderer.rules.fence = (tokens, i, options, env, self) => {
   const t = tokens[i],
@@ -27,21 +58,29 @@ md.renderer.rules.image = (tokens, i) => {
     esc = md.utils.escapeHtml
   return `<img data-ref="${esc(t.attrGet('src') || '')}" alt="${esc(t.content || '本地图片')}" loading="lazy">`
 }
+export function slugify(label: string) {
+  return label
+    .trim()
+    .toLowerCase()
+    .replace(/[^\p{L}\p{M}\p{N}\s_-]/gu, '')
+    .replace(/\s+/g, '-')
+}
 export function renderPage(root: HTMLElement, text: string, path: string) {
   const diagrams: string[] = []
   root.innerHTML = md.render(text, { diagrams })
+  const seen = new Map<string, number>()
   const headings = Array.from(root.querySelectorAll<HTMLElement>('h1,h2,h3,h4,h5,h6')).map((el, i) => {
     const label = el.textContent || '无标题'
     el.id = `section-${i}`
+    const base = slugify(label)
+    const count = seen.get(base) ?? 0
+    seen.set(base, count + 1)
+    const slug = count === 0 ? base : `${base}-${count}`
     return {
       el,
       label,
       depth: Number(el.tagName[1]),
-      slug: label
-        .trim()
-        .toLowerCase()
-        .replace(/[^\p{L}\p{M}\p{N}\s_-]/gu, '')
-        .replace(/\s/g, '-'),
+      slug,
     }
   })
   for (const el of root.querySelectorAll('table')) {
@@ -53,15 +92,13 @@ export function renderPage(root: HTMLElement, text: string, path: string) {
   for (const img of root.querySelectorAll('img')) {
     const ref = img.dataset.ref || ''
     img.title = '无法加载图片：' + ref
-    if (desktop && path && !/^(?:[a-z]+:|[\\/])/i.test(ref)) {
-      try {
-        readImage(path, decodeURIComponent(ref.split(/[?#]/)[0]))
-          .then((data) => {
-            img.src = data
-            img.title = img.alt
-          })
-          .catch(() => {})
-      } catch {}
+    if (desktop && path && ref && !/^(?:https?:|data:|blob:|javascript:|mailto:)/i.test(ref)) {
+      readImage(path, ref)
+        .then((data) => {
+          img.src = data
+          img.title = img.alt ? `${img.alt}（点击查看大图）` : '点击查看大图'
+        })
+        .catch(() => {})
     }
   }
   const graphs: Graph[] = Array.from(root.querySelectorAll<HTMLElement>('.graph')).map((target) => ({
